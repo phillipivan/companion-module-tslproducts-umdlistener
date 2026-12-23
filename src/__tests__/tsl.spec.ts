@@ -74,24 +74,36 @@ describe('TSL 5.0', () => {
 			{ index: 4, control: control({}), text: '' },
 		])
 		const messages = parseV5(packet, noWarn)
-		expect(messages.map((m) => [m.address, m.label, m.tallies])).toEqual([
-			[1, 'PGM', [false, true, false, false]],
-			[2, 'PVW', [true, false, false, false]],
-			[3, 'BOTH', [true, true, false, false]],
-			[4, '', [false, false, false, false]],
+		const off = { rhTally: 0, textTally: 0, lhTally: 0, brightness: 0 }
+		expect(messages).toEqual([
+			{ screen: 0, address: 1, label: 'PGM', rhTally: 2, textTally: 1, lhTally: 3, brightness: 2 },
+			{ ...off, screen: 0, address: 2, label: 'PVW', textTally: 2 },
+			{ ...off, screen: 0, address: 3, label: 'BOTH', textTally: 3 },
+			{ ...off, screen: 0, address: 4, label: '' },
 		])
-		expect(messages[0]?.v5).toEqual({
-			rhTally: 2,
-			textTally: 1,
-			lhTally: 3,
-			brightness: 2,
-			reserved: 0,
-			controlData: 0,
-		})
 	})
 
-	it('reads the reserved CONTROL bits', () => {
-		expect(parseV5(v5([{ index: 0, control: 0x7f00, text: 'R' }]), noWarn)[0]?.v5?.reserved).toBe(0x7f)
+	it('gives every display message the screen in the packet header', () => {
+		const messages = parseV5(
+			v5(
+				[
+					{ index: 1, control: 0, text: 'A' },
+					{ index: 2, control: 0, text: 'B' },
+				],
+				{ screen: 0x1234 },
+			),
+			noWarn,
+		)
+		expect(messages.map((m) => [m.screen, m.address])).toEqual([
+			[0x1234, 1],
+			[0x1234, 2],
+		])
+	})
+
+	it('takes nothing from the reserved CONTROL bits', () => {
+		expect(parseV5(v5([{ index: 0, control: 0x7f00, text: 'R' }]), noWarn)).toEqual([
+			{ screen: 0, address: 0, label: 'R', rhTally: 0, textTally: 0, lhTally: 0, brightness: 0 },
+		])
 	})
 
 	it('decodes UTF-16LE text when FLAGS bit 0 is set', () => {

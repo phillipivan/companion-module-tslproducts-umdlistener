@@ -19,9 +19,24 @@ On Linux, ports below 1024 are privileged. If Companion is not running as `root`
 ## Protocols
 
 - **TSL 3.1**: tallies 1 to 4 and the 16 character label for addresses 0 to 126. Over TCP, messages may arrive split or joined; each is read whole.
-- **TSL 5.0**: every display message in a packet is read, as is Unicode (UTF-16) text. Over TCP the DLE/STX wrapper is expected, as the spec has it, but an unwrapped stream is read too. Over UDP either is accepted. A message to the broadcast index (65535) updates every address already received. The screen number is not used, so the same index on two screens is the same address here.
+- **TSL 5.0**: every display message in a packet is read, as is Unicode (UTF-16) text. Over TCP the DLE/STX wrapper is expected, as the spec has it, but an unwrapped stream is read too. Over UDP either is accepted. Each display is identified by its screen and its address (the protocol calls it the index), so the same address on two screens is two displays. It has a text, a right and a left tally, each off, red, green or amber, and a brightness.
 
-For TSL 5.0, the text tally sets PVW and PGM: red is PGM, green is PVW, and amber is both. Tallies 3 and 4 stay off.
+The two protocols have their own variables, feedbacks and presets, and only those of the protocol selected are available.
+
+### TSL 5.0 broadcasts
+
+- Address 65535 updates every address already received on that screen.
+- Screen 65535 updates that address on every screen it has been received on. It is also kept as screen 65535, for senders that use no other screen.
+
+### Upgrading a TSL 5.0 connection to 4.0
+
+Earlier versions ignored the screen, and read the text tally as PVW and PGM.
+
+- **Variables have new names, and must be changed by hand** wherever buttons, triggers or expressions use them. `tally_X_label` is now `screen_S_tally_X_label`, and the tally and brightness variables likewise. In place of `tally_X_pgm`, check whether `screen_S_tally_X_text_tally` is 1 or 3, and in place of `tally_X_pvw`, 2 or 3. `tally_X_tally1` to `tally_X_tally4`, `tally_X_reserved` and `tally_X_control_data` have been removed.
+- **Feedbacks are converted**, to the text tally on screen 0. If your sender uses another screen, change it in each feedback.
+- **Buttons made from presets** have their feedbacks converted, but their text uses the old label variable, so change that or place the preset again.
+
+TSL 3.1 connections are not affected.
 
 ## Actions
 
@@ -30,16 +45,35 @@ This module inherently has no actions. If you wish to perform an action based on
 ## Variables
 
 - `module_state`
-- For each address received:
-  - `tally_X_label`
-  - `tally_X_pvw` and `tally_X_pgm`, the same as tallies 1 and 2 (`True` / `False`)
-  - `tally_X_tally1` to `tally_X_tally4` (`True` / `False`)
-  - TSL 5.0 only: `tally_X_rh_tally`, `tally_X_text_tally`, `tally_X_lh_tally` (0 off, 1 red, 2 green, 3 amber), `tally_X_brightness` (0 to 3), `tally_X_reserved` and `tally_X_control_data`
+
+TSL 3.1, for each address `X` received:
+
+- `tally_X_label`
+- `tally_X_tally1` to `tally_X_tally4` (`True` / `False`)
+- `tally_X_pvw` and `tally_X_pgm`, the same as tallies 1 and 2
+
+TSL 5.0, for each address `X` received on screen `S`:
+
+- `screen_S_tally_X_label`
+- `screen_S_tally_X_text_tally`, `screen_S_tally_X_rh_tally` and `screen_S_tally_X_lh_tally` (0 off, 1 red, 2 green, 3 amber)
+- `screen_S_tally_X_brightness` (0 to 3)
 
 ## Feedbacks
 
-- Set button to color if address `x` Tally `y` (1-4) is this state (On/Off). Tally 1 is PVW and tally 2 is PGM.
+- **Show Tally State On Button** (TSL 3.1): whether tally 1 to 4 of an address is on or off. Tally 1 is PVW and tally 2 is PGM.
+- **Show TSL 5.0 Tally Colour On Button** (TSL 5.0): whether the text, right or left tally of an address on a screen is any of the colours selected. For program select red and amber, and for preview green and amber.
+
+Both are false for a display not yet received.
+
+Two more give everything known about a display as a JSON object, or null if it has not been received. They can be used wherever Companion takes a feedback's value, such as a local variable on a button. Read one field of it in an expression with a dot: `$(local:tally)?.label`.
+
+- **Tally Data** (TSL 3.1), for an address: `{ "address": 1, "label": "CAM 1", "tally1": false, "tally2": true, "tally3": false, "tally4": false }`
+- **TSL 5.0 Tally Data**, for an address on a screen: `{ "screen": 0, "address": 1, "label": "CAM 1", "text_tally": 1, "rh_tally": 1, "lh_tally": 1, "brightness": 3 }`. **Tallies As** sets how the three tallies are given:
+  - **Number**: as the variables are, 0 off, 1 red, 2 green, 3 amber
+  - **Name**: `"off"`, `"red"`, `"green"` or `"amber"`
+  - **Button colour**: a number to use as a button's background or text colour. Off is black. With the result in a local variable called `tally`, set the background to the expression `$(local:tally)?.text_tally ?? 0`.
 
 ## Presets
 
-- A button for each address received: the label from its variable, green on PVW and red on PGM.
+- TSL 3.1: a button for each address received, with the label from its variable, green on PVW and red on PGM.
+- TSL 5.0: the same for each display, grouped by screen. The text tally sets the colour: green for green, and red for red or amber.

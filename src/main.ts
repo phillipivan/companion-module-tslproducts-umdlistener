@@ -6,15 +6,30 @@ import {
 } from '@companion-module/base'
 import net from 'node:net'
 import { GetConfigFields, type ModuleConfig, type Protocol } from './config.js'
-import { applyMessages, type Displays } from './displays.js'
+import { applyV31, applyV5, type Displays, type Screens } from './displays.js'
 import { UpdateFeedbacks, type FeedbackSchema } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
 import { isAllowed, parseAllowedHosts, type AllowedHosts } from './hosts.js'
 import { FeedbackSubscriptions } from './subscriptions.js'
-import { parseV31Datagram, parseV5Datagram, V31Decoder, V5Decoder, type DisplayMessage, type Warn } from './tsl.js'
+import {
+	parseV31Datagram,
+	parseV5Datagram,
+	V31Decoder,
+	V5Decoder,
+	type V31Message,
+	type V5Message,
+	type Warn,
+} from './tsl.js'
 import { UpgradeScripts } from './upgrades.js'
 import { unhandledOption } from './util.js'
-import { ModuleState, UpdateVariableDefinitions, UpdateVariableValues, type VariablesSchema } from './variables.js'
+import {
+	ModuleState,
+	setV31Values,
+	setV5Values,
+	UpdateVariableDefinitions,
+	UpdateVariableValues,
+	type VariablesSchema,
+} from './variables.js'
 
 export type ModuleTypes = {
 	config: ModuleConfig
@@ -33,16 +48,20 @@ export { UpgradeScripts }
  */
 export const DEFINITIONS_DELAY_MS = 100
 
-/** Turns what one socket received into display messages */
-type Parse = (data: Buffer) => DisplayMessage[]
+/** Parses what one socket received, and applies the messages in it */
+type Receive = (data: Buffer) => void
 
 export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	config!: ModuleConfig // Set in init()
 
-	/** The last state received, by address. Kept across config changes */
+	/** The last 3.1 state received, by address. Kept across config changes */
 	readonly displays: Displays = new Map()
-	/** The tally state feedbacks in use, by the address each reads */
+	/** The last 5.0 state received, by screen and address. Kept across config changes */
+	readonly screens: Screens = new Map()
+	/** The 3.1 tally feedbacks in use, by the address each reads */
 	readonly tallyFeedbacks = new FeedbackSubscriptions()
+	/** The 5.0 tally feedbacks in use, by the v5Key of the display each reads */
+	readonly tallyV5Feedbacks = new FeedbackSubscriptions()
 
 	/** Companion's socket for the port, shared with any other connection listening on it */
 	#udp: SharedUdpSocket | undefined
@@ -140,18 +159,18 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		}
 	}
 
-	/** The parser for a protocol, or undefined if this version has none for it */
-	#parser(protocol: Protocol, transport: 'udp' | 'tcp'): Parse | undefined {
+	/** The receiver for a protocol, or undefined if this version has none for it */
+	#receiver(protocol: Protocol, transport: 'udp' | 'tcp'): Receive | undefined {
 		switch (protocol) {
 			case 'tsl3.1': {
-				if (transport === 'udp') return (data) => parseV31Datagram(data, this.#warn)
+				if (transport === 'udp') return (data) => this.#applyV31(parseV31Datagram(data, this.#warn))
 				const decoder = new V31Decoder()
-				return (data) => decoder.push(data)
+				return (data) => this.#applyV31(decoder.push(data))
 			}
 			case 'tsl5.0': {
-				if (transport === 'udp') return (data) => parseV5Datagram(data, this.#warn)
+				if (transport === 'udp') return (data) => this.#applyV5(parseV5Datagram(data, this.#warn))
 				const decoder = new V5Decoder(this.#warn)
-				return (data) => decoder.push(data)
+				return (data) => this.#applyV5(decoder.push(data))
 			}
 			default:
 				return unhandledOption(protocol, undefined)
@@ -159,7 +178,7 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	}
 
 	#listenUdp(port: number): void {
-		const parse = this.#parser(this.config.protocol, 'udp')
+		const receive = this.#receiver(this.config.protocol, 'udp')
 		this.log('info', `Creating UDP Connection on Port: ${port}`)
 		const socket = this.createSharedUdpSocket('udp4')
 		this.#udp = socket
@@ -175,7 +194,7 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 			this.#setModuleState(ModuleState.ListeningUdp)
 		})
 		socket.on('message', (data, rinfo) => {
-			if (this.#udp === socket) this.#received(data, parse, rinfo.address)
+			if (this.#udp === socket) this.#received(data, receive, rinfo.address)
 		})
 		socket.bind(port)
 	}
@@ -211,11 +230,11 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 			socket.destroy()
 			return
 		}
-		const parse = this.#parser(this.config.protocol, 'tcp')
+		const receive = this.#receiver(this.config.protocol, 'tcp')
 		this.#tcpSockets.add(socket)
 		this.log('debug', `TSL TCP Server connection opened from ${peer}.`)
 		// No encoding is set, so data always arrives as a Buffer
-		socket.on('data', (data) => this.#received(Buffer.from(data), parse))
+		socket.on('data', (data) => this.#received(Buffer.from(data), receive))
 		// Without a listener, a sender resetting the connection would crash the module
 		socket.on('error', (err) => this.log('warn', `TSL TCP connection from ${peer} failed: ${err.message}`))
 		socket.on('close', () => {
@@ -244,19 +263,34 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	}
 
 	/** @param source the sender's address, for UDP. A TCP connection is checked once, when it opens */
-	#received(data: Buffer, parse: Parse | undefined, source?: string): void {
+	#received(data: Buffer, receive: Receive | undefined, source?: string): void {
 		if (source !== undefined && !isAllowed(this.#allowedHosts, source)) {
 			if (this.config.verbose) this.log('debug', `Ignored data from ${source}, not in Only Accept From`)
 			return
 		}
 		if (this.config.verbose) this.log('debug', `Received data: ${data.toString('hex')}`)
 		this.#setModuleState(ModuleState.Received)
-		if (!parse) return
-		const { added, changed } = applyMessages(this.displays, parse(data), this.config.filter ?? '')
+		receive?.(data)
+	}
+
+	#applyV31(messages: V31Message[]): void {
+		const { added, changed } = applyV31(this.displays, messages, this.config.filter ?? '')
 		if (added.size > 0) this.#scheduleDefinitions()
 		if (changed.size === 0) return
-		UpdateVariableValues(this, changed)
-		const ids = [...changed].flatMap((address) => this.tallyFeedbacks.feedbacksFor(address))
+		setV31Values(this, changed)
+		this.#checkFeedbacksFor(this.tallyFeedbacks, changed)
+	}
+
+	#applyV5(messages: V5Message[]): void {
+		const { added, changed } = applyV5(this.screens, messages, this.config.filter ?? '')
+		if (added) this.#scheduleDefinitions()
+		if (changed.size === 0) return
+		setV5Values(this, changed.values())
+		this.#checkFeedbacksFor(this.tallyV5Feedbacks, changed.keys())
+	}
+
+	#checkFeedbacksFor(subscriptions: FeedbackSubscriptions, keys: Iterable<number>): void {
+		const ids = [...keys].flatMap((key) => subscriptions.feedbacksFor(key))
 		if (ids.length > 0) this.checkFeedbacksById(...ids)
 	}
 

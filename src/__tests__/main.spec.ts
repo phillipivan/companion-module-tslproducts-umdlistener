@@ -153,22 +153,14 @@ describe('UDP', () => {
 		const instance = await start({ protocol: 'tsl5.0' })
 		await until(statusOk(instance))
 		await sendUdp(instance.config.port, Buffer.from('0f00000000000100d500050043414d2031', 'hex'))
-		await until(() => values(instance)['tally_1_label'] === 'CAM 1')
+		await until(() => values(instance)['screen_0_tally_1_label'] === 'CAM 1')
 		expect(values(instance)).toEqual({
 			module_state: ModuleState.Received,
-			tally_1_label: 'CAM 1',
-			tally_1_pvw: 'False',
-			tally_1_pgm: 'True',
-			tally_1_tally1: 'False',
-			tally_1_tally2: 'True',
-			tally_1_tally3: 'False',
-			tally_1_tally4: 'False',
-			tally_1_rh_tally: 1,
-			tally_1_text_tally: 1,
-			tally_1_lh_tally: 1,
-			tally_1_brightness: 3,
-			tally_1_reserved: 0,
-			tally_1_control_data: 0,
+			screen_0_tally_1_label: 'CAM 1',
+			screen_0_tally_1_text_tally: 1,
+			screen_0_tally_1_rh_tally: 1,
+			screen_0_tally_1_lh_tally: 1,
+			screen_0_tally_1_brightness: 3,
 		})
 	})
 
@@ -191,14 +183,30 @@ describe('UDP', () => {
 			{ index: 2, control: control({ text: 2, rh: 3 }), text: 'TWO' },
 		])
 		await sendUdp(instance.config.port, packet)
-		await until(() => values(instance)['tally_2_label'] === 'TWO')
+		await until(() => values(instance)['screen_0_tally_2_label'] === 'TWO')
 		expect(values(instance)).toMatchObject({
-			tally_1_pgm: 'True',
-			tally_1_brightness: 3,
-			tally_2_pvw: 'True',
-			tally_2_rh_tally: 3,
-			tally_2_control_data: 0,
+			screen_0_tally_1_text_tally: 1,
+			screen_0_tally_1_brightness: 3,
+			screen_0_tally_2_text_tally: 2,
+			screen_0_tally_2_rh_tally: 3,
 		})
+	})
+
+	it('keeps the same 5.0 address on two screens apart, and rechecks only the feedbacks on the one changed', async () => {
+		const instance = await start({ protocol: 'tsl5.0' })
+		await until(statusOk(instance))
+		const definitions = instance.setFeedbackDefinitions.mock.calls.at(-1)![0]
+		const { callback } = definitions[FeedbackId.TallyStateV5] as unknown as { callback: TallyCallback }
+		for (const screen of [0, 1]) {
+			callback({ id: `screen${screen}`, options: { screen, address: 1, tally: 'text_tally', colours: [1] } })
+		}
+		await sendUdp(instance.config.port, v5([{ index: 1, control: control({ text: 1 }), text: 'A' }], { screen: 0 }))
+		await until(() => values(instance)['screen_0_tally_1_label'] === 'A')
+		expect(instance.checkFeedbacksById.mock.calls).toEqual([['screen0']])
+		await sendUdp(instance.config.port, v5([{ index: 1, control: control({ text: 2 }), text: 'B' }], { screen: 1 }))
+		await until(() => values(instance)['screen_1_tally_1_label'] === 'B')
+		expect(instance.checkFeedbacksById.mock.calls).toEqual([['screen0'], ['screen1']])
+		expect(values(instance)).toMatchObject({ screen_0_tally_1_label: 'A', screen_0_tally_1_text_tally: 1 })
 	})
 
 	it('rechecks only the feedbacks reading a changed address, and only when it changes', async () => {
@@ -324,10 +332,10 @@ describe('TCP', () => {
 		b.write(stream.subarray(0, 5))
 		await sleep(20)
 		b.write(stream.subarray(5))
-		await until(() => values(instance)['tally_2_label'] === 'TWO')
-		expect(values(instance)['tally_1_label']).toBe('ONE')
+		await until(() => values(instance)['screen_0_tally_2_label'] === 'TWO')
+		expect(values(instance)['screen_0_tally_1_label']).toBe('ONE')
 		a.write(third.subarray(7))
-		await until(() => values(instance)['tally_3_label'] === 'THREE')
+		await until(() => values(instance)['screen_0_tally_3_label'] === 'THREE')
 		a.destroy()
 		b.destroy()
 	})
@@ -417,9 +425,13 @@ describe('config changes', () => {
 		await until(statusOk(instance))
 		await sendUdp(instance.config.port, v31(5, 0x31, 'CAM 5'))
 		await until(() => values(instance)['tally_5_label'] === 'CAM 5')
-		instance.setVariableDefinitions.mockClear()
+		await instance.configUpdated({ ...instance.config, port: await freePort() })
+		expect(values(instance)['tally_5_label']).toBe('CAM 5')
+		// Only the protocol selected has its variables defined, and going back brings them back
 		await instance.configUpdated({ ...instance.config, protocol: 'tsl5.0' })
-		expect(Object.keys(instance.setVariableDefinitions.mock.calls[0][0])).toContain('tally_5_rh_tally')
+		expect(values(instance)).not.toHaveProperty('tally_5_label')
+		await instance.configUpdated({ ...instance.config, protocol: 'tsl3.1' })
+		expect(values(instance)['tally_5_label']).toBe('CAM 5')
 	})
 
 	it('reports bad config for an entry in Only Accept From that is not an IP address', async () => {

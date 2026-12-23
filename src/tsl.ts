@@ -9,25 +9,28 @@ export type Tallies = readonly [boolean, boolean, boolean, boolean]
 /** A 5.0 tally's 2 bit value: 0 off, 1 red, 2 green, 3 amber */
 export type TallyBits = 0 | 1 | 2 | 3
 
-/** What 5.0 sends beyond 3.1: the three tally colours and the rest of the CONTROL field */
-export type V5Control = {
+/** The state in a 5.0 CONTROL field. Bits 8 to 14 are reserved, and bit 15 marks control data, which is not parsed */
+export type V5Tallies = {
 	rhTally: TallyBits
 	textTally: TallyBits
 	lhTally: TallyBits
 	brightness: TallyBits
-	/** CONTROL bits 8 to 14 */
-	reserved: number
-	/** CONTROL bit 15. Always 0 here, as a display message with it set is not parsed */
-	controlData: 0
 }
 
-/** One display's state, as one message set it */
-export type DisplayMessage = {
+/** One 3.1 display's state, as one message set it */
+export type V31Message = {
 	address: number
 	/** The text with NULs removed and the ends trimmed */
 	label: string
 	tallies: Tallies
-	v5?: V5Control
+}
+
+/** One 5.0 display's state, as one message set it. The address is the message's INDEX, and belongs to the screen */
+export type V5Message = V5Tallies & {
+	screen: number
+	address: number
+	/** The text with NULs removed and the ends trimmed */
+	label: string
 }
 
 export type Warn = (message: string) => void
@@ -51,7 +54,7 @@ function cleanLabel(text: string): string {
  * Text is decoded as UTF-8: the spec allows only 0x20 to 0x7E, which reads the same, and senders that break that
  * rule usually send UTF-8.
  */
-export function parseV31(frame: Buffer): DisplayMessage | undefined {
+export function parseV31(frame: Buffer): V31Message | undefined {
 	const header = frame[0]
 	const control = frame[1]
 	if (frame.length < V31_LENGTH || header === undefined || control === undefined || header < V31_HEADER) {
@@ -75,8 +78,8 @@ export class V31Decoder {
 	readonly #frame = Buffer.alloc(V31_LENGTH)
 	#length = 0
 
-	push(chunk: Buffer): DisplayMessage[] {
-		const messages: DisplayMessage[] = []
+	push(chunk: Buffer): V31Message[] {
+		const messages: V31Message[] = []
 		for (const byte of chunk) {
 			if (this.#length === 0) {
 				if (byte & V31_HEADER) this.#frame[this.#length++] = byte
@@ -99,7 +102,7 @@ export class V31Decoder {
 }
 
 /** The 3.1 messages in a UDP datagram. The spec puts one in each, but more are read if a sender packs them */
-export function parseV31Datagram(datagram: Buffer, warn: Warn): DisplayMessage[] {
+export function parseV31Datagram(datagram: Buffer, warn: Warn): V31Message[] {
 	const decoder = new V31Decoder()
 	const messages = decoder.push(datagram)
 	if (decoder.pending) warn(`Received TSL 3.1 packet is too short: ${datagram.length} bytes`)
@@ -125,7 +128,7 @@ const V5_FLAG_UTF16 = 0x01
 const V5_FLAG_SCONTROL = 0x02
 /** CONTROL bit 15: control data follows, not LENGTH and TEXT */
 const V5_CONTROL_DATA = 0x8000
-/** The INDEX that addresses every display */
+/** The INDEX that addresses every display on a screen, and the SCREEN that addresses every screen */
 export const V5_BROADCAST = 0xffff
 
 /**
@@ -140,18 +143,19 @@ export const V5_BROADCAST = 0xffff
  * Screen control packets, and the control data CONTROL bit 15 announces, are not defined by 5.0, so they are skipped.
  * Control data has no length, so nothing after it in the packet can be read.
  */
-export function parseV5(packet: Buffer, warn: Warn): DisplayMessage[] {
+export function parseV5(packet: Buffer, warn: Warn): V5Message[] {
 	if (packet.length < V5_HEADER_LENGTH) {
 		warn(`Received TSL 5.0 packet is too short: ${packet.length} bytes`)
 		return []
 	}
 	const pbc = packet.readUInt16LE(0)
 	const flags = packet.readUInt8(3)
+	const screen = packet.readUInt16LE(4)
 	if (flags & V5_FLAG_SCONTROL) return []
 	const encoding = flags & V5_FLAG_UTF16 ? 'utf16le' : 'utf8'
 	const end = Math.min(pbc + 2, packet.length)
 
-	const messages: DisplayMessage[] = []
+	const messages: V5Message[] = []
 	let offset = V5_HEADER_LENGTH
 	while (offset + V5_DMSG_HEADER_LENGTH <= end) {
 		const index = packet.readUInt16LE(offset)
@@ -170,30 +174,18 @@ export function parseV5(packet: Buffer, warn: Warn): DisplayMessage[] {
 		}
 		const label = cleanLabel(packet.toString(encoding, offset, offset + length))
 		offset += length
-		messages.push(v5Message(index, control, label))
+		messages.push({ screen, address: index, label, ...v5Tallies(control) })
 	}
 	if (offset < end) warn(`Ignored ${end - offset} bytes at the end of a TSL 5.0 packet`)
 	return messages
 }
 
-/**
- * Text tally red is program and green preview, so tally 1 (PVW) is green or amber and tally 2 (PGM) red or amber.
- * Tallies 3 and 4 have no 5.0 equivalent and stay off.
- */
-function v5Message(index: number, control: number, label: string): DisplayMessage {
-	const v5: V5Control = {
+function v5Tallies(control: number): V5Tallies {
+	return {
 		rhTally: (control & 0b11) as TallyBits,
 		textTally: ((control >> 2) & 0b11) as TallyBits,
 		lhTally: ((control >> 4) & 0b11) as TallyBits,
 		brightness: ((control >> 6) & 0b11) as TallyBits,
-		reserved: (control >> 8) & 0x7f,
-		controlData: 0,
-	}
-	return {
-		address: index,
-		label,
-		tallies: [(v5.textTally & 2) !== 0, (v5.textTally & 1) !== 0, false, false],
-		v5,
 	}
 }
 
@@ -209,7 +201,7 @@ function unwrap(wrapped: Buffer): Buffer {
 }
 
 /** The display messages in a 5.0 UDP datagram, which the spec sends unwrapped, but which may be wrapped */
-export function parseV5Datagram(datagram: Buffer, warn: Warn): DisplayMessage[] {
+export function parseV5Datagram(datagram: Buffer, warn: Warn): V5Message[] {
 	const wrapped = datagram[0] === DLE && datagram[1] === STX
 	return parseV5(wrapped ? unwrap(datagram) : datagram, warn)
 }
@@ -238,7 +230,7 @@ export class V5Decoder {
 		this.#warn = warn
 	}
 
-	push(chunk: Buffer): DisplayMessage[] {
+	push(chunk: Buffer): V5Message[] {
 		for (const byte of chunk) this.#byte(byte)
 		const packets = this.#out
 		this.#out = []

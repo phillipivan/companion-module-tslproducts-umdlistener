@@ -6,7 +6,8 @@ import type {
 	CompanionUpgradeContext,
 } from '@companion-module/base'
 import type { ModuleConfig } from './config.js'
-import { FeedbackId } from './feedbacks.js'
+import { FeedbackId, TallyNumber } from './feedbacks.js'
+import type { TallyBits } from './tsl.js'
 
 /** The port as a number, where 1.x saved it as a string */
 function numericPort(port: unknown): unknown {
@@ -24,6 +25,39 @@ function fixPresetState(feedback: CompanionMigrationFeedback): boolean {
 	if (options.state !== undefined || options.option === undefined) return false
 	options.state = options.option
 	delete options.option
+	return true
+}
+
+/**
+ * The text tally colours for which each 3.1 style tally was on or off, when 5.0 was read as 3.1: green or amber set
+ * tally 1, red or amber tally 2, and nothing set tallies 3 and 4.
+ */
+export const V5_COLOURS: Record<TallyNumber, { on: TallyBits[]; off: TallyBits[] }> = {
+	tally1: { on: [2, 3], off: [0, 1] },
+	tally2: { on: [1, 3], off: [0, 2] },
+	tally3: { on: [], off: [0, 1, 2, 3] },
+	tally4: { on: [], off: [0, 1, 2, 3] },
+}
+
+/**
+ * Turns a tally state feedback of a 5.0 connection into the 5.0 one, on screen 0. Returns whether it did. One whose
+ * tally or state is an expression has no fixed colours to convert to, so it is left.
+ */
+function toV5Feedback(feedback: CompanionMigrationFeedback): boolean {
+	if (feedback.feedbackId !== (FeedbackId.TallyState as string)) return false
+	const { address, number, state } = feedback.options
+	if (!address || !number || !state || number.isExpression || state.isExpression) return false
+	const tally = TallyNumber.find((id) => id === number.value)
+	if (!tally) return false
+	const colours = V5_COLOURS[tally][Number(state.value) === 1 ? 'on' : 'off']
+	const numeric = !address.isExpression && typeof address.value === 'string' && /^\d+$/.test(address.value)
+	feedback.feedbackId = FeedbackId.TallyStateV5
+	feedback.options = {
+		screen: { isExpression: false, value: 0 },
+		address: numeric ? { isExpression: false, value: Number(address.value) } : address,
+		tally: { isExpression: false, value: 'text_tally' },
+		colours: { isExpression: false, value: [...colours] },
+	}
 	return true
 }
 
@@ -59,6 +93,19 @@ export const UpgradeScripts: CompanionStaticUpgradeScript<ModuleConfig>[] = [
 			updatedConfig,
 			updatedActions: [],
 			updatedFeedbacks: props.feedbacks.filter(fixPresetState),
+		}
+	},
+
+	// 2: TSL 5.0 displays are kept by screen and address, with a feedback of their own
+	function v5Screens(
+		context: CompanionUpgradeContext<ModuleConfig>,
+		props: CompanionStaticUpgradeProps<ModuleConfig, undefined>,
+	): CompanionStaticUpgradeResult<ModuleConfig, undefined> {
+		const { protocol } = props.config ?? context.currentConfig
+		return {
+			updatedConfig: null,
+			updatedActions: [],
+			updatedFeedbacks: protocol === 'tsl5.0' ? props.feedbacks.filter(toV5Feedback) : [],
 		}
 	},
 ]

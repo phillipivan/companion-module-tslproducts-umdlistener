@@ -5,6 +5,8 @@ import type {
 	CompanionUpgradeContext,
 } from '@companion-module/base'
 import type { ModuleConfig } from '../config.js'
+import { TallyNumber, type TallyStateV5Options } from '../feedbacks.js'
+import type { TallyBits } from '../tsl.js'
 import { UpgradeScripts } from '../upgrades.js'
 import { CONFIG, fakeInstance } from './fixtures.js'
 
@@ -64,5 +66,46 @@ describe('api2 upgrade', () => {
 			Object.entries(fromPreset.options).map(([k, v]) => [k, (v as { value: unknown }).value]),
 		)
 		expect(check(options as Parameters<typeof check>[0])).toBe(true)
+	})
+})
+
+describe('5.0 screens upgrade', () => {
+	const v5Screens = UpgradeScripts[2]
+	const v5Context: CompanionUpgradeContext<ModuleConfig> = { currentConfig: { ...CONFIG, protocol: 'tsl5.0' } }
+	const plain = (f: CompanionMigrationFeedback) =>
+		Object.fromEntries(Object.entries(f.options).map(([k, v]) => [k, (v as { value: unknown }).value]))
+
+	it('gives a feedback true for the same text tally colours as before', () => {
+		// How 5.0 was read before: tally 1 from bit 1 of the text tally, tally 2 from bit 0, 3 and 4 always off
+		const before = (colour: TallyBits) => [(colour & 2) !== 0, (colour & 1) !== 0, false, false]
+		for (const [index, number] of TallyNumber.entries()) {
+			for (const state of [0, 1]) {
+				const placed = feedback({ address: value(3), number: value(number), state: value(state) })
+				expect(v5Screens(v5Context, props(null, [placed])).updatedFeedbacks).toEqual([placed])
+				expect(placed.feedbackId).toBe('tally_state_v5')
+				for (const textTally of [0, 1, 2, 3] as const) {
+					const { self, checkV5 } = fakeInstance({ protocol: 'tsl5.0' })
+					self.screens.set(0, new Map([[3, { label: '', textTally, rhTally: 0, lhTally: 0, brightness: 0 }]]))
+					const expected = before(textTally)[index] === (state === 1)
+					expect(checkV5(plain(placed) as TallyStateV5Options), `${number} ${state} ${textTally}`).toBe(expected)
+				}
+			}
+		}
+	})
+
+	it('keeps an address that is an expression, and makes a numeric string a number', () => {
+		const expression = { isExpression: true, value: '$(a:b)' }
+		const a = feedback({ address: expression, number: value('tally2'), state: value(1) })
+		const b = feedback({ address: value('3'), number: value('tally2'), state: value(1) })
+		v5Screens(v5Context, props(null, [a, b]))
+		expect(a.options.address).toEqual(expression)
+		expect(b.options.address).toEqual(value(3))
+	})
+
+	it('leaves 3.1 feedbacks, and one whose tally or state is an expression', () => {
+		const placed = () => feedback({ address: value(3), number: value('tally2'), state: value(1) })
+		expect(v5Screens({ currentConfig: CONFIG }, props(null, [placed()])).updatedFeedbacks).toEqual([])
+		const dynamic = feedback({ address: value(3), number: value('tally2'), state: { isExpression: true, value: '1' } })
+		expect(v5Screens(v5Context, props(null, [dynamic])).updatedFeedbacks).toEqual([])
 	})
 })
