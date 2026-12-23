@@ -3,7 +3,6 @@ import type { TallyFormat } from '../colours.js'
 import { v5Key } from '../displays.js'
 import {
 	addressChoices,
-	FeedbackId,
 	NO_ADDRESS,
 	tallyIndex,
 	TallyNumber,
@@ -11,7 +10,6 @@ import {
 	type TallyStateV5Options,
 	type V5Tally,
 } from '../feedbacks.js'
-import { UpdatePresets } from '../presets.js'
 import type { TallyBits, V5Tallies } from '../tsl.js'
 import { fakeInstance } from './fixtures.js'
 
@@ -145,25 +143,6 @@ describe('5.0 tally feedback', () => {
 		expect(received().tallyState()).toBeUndefined()
 		expect(fakeInstance().tallyStateV5()).toBeUndefined()
 		expect(fakeInstance().tallyState()).toBeDefined()
-	})
-
-	it('has presets in a section per screen, green on preview and red on program', () => {
-		const { self, instance } = received()
-		self.screens.set(0, new Map([[4, { label: 'OTHER', ...TALLIES }]]))
-		UpdatePresets(instance)
-		const [structure, presets] = self.setPresetDefinitions.mock.calls[0]
-		expect(structure).toEqual([
-			{ id: 'screen_0', name: 'Screen 0 Tally State', definitions: ['screen_0_tally_4'] },
-			{ id: 'screen_1', name: 'Screen 1 Tally State', definitions: ['screen_1_tally_4'] },
-		])
-		expect(presets['screen_1_tally_4']).toMatchObject({
-			name: '4 (CAM 4)',
-			style: { text: '$(tslumd-listener:screen_1_tally_4_label)' },
-			feedbacks: [
-				{ feedbackId: FeedbackId.TallyStateV5, options: options({ colours: [2, 3] }) },
-				{ feedbackId: FeedbackId.TallyStateV5, options: options({ colours: [1, 3] }) },
-			],
-		})
 	})
 })
 

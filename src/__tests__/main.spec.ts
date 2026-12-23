@@ -41,6 +41,7 @@ vi.mock('@companion-module/base', async (importOriginal) => {
 				if (this.hostValues.has(id)) this.hostValues.set(id, value ?? '')
 			}
 		})
+		setCompositeElementDefinitions = vi.fn()
 		setPresetDefinitions = vi.fn()
 		checkFeedbacksById = vi.fn()
 		checkFeedbacks = vi.fn()

@@ -1,52 +1,56 @@
-import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
-import { colors } from './colours.js'
+import {
+	ButtonGraphicsDecorationType,
+	type CompanionLayeredButtonPresetDefinition,
+	type CompanionPresetDefinitions,
+	type CompanionPresetGroup,
+	type CompanionPresetSection,
+} from '@companion-module/base'
+import { colors, TALLY_FORMAT_CHOICES } from './colours.js'
+import { CompositeElementId, CORNER_MARGIN, CORNER_SIZE } from './composites.js'
+import type { TallyDataV5 } from './data.js'
 import type ModuleInstance from './main.js'
 import type { ModuleTypes } from './main.js'
-import { sortedAddresses, sortedLocations, type V5Location } from './displays.js'
-import {
-	FeedbackId,
-	PREVIEW_COLOURS,
-	PROGRAM_COLOURS,
-	STATE_CHOICES,
-	V5_TALLY_CHOICES,
-	type FeedbackSchema,
-} from './feedbacks.js'
-import type { TallyBits } from './tsl.js'
+import { sortedAddresses, sortedLocations } from './displays.js'
+import { FeedbackId, STATE_CHOICES, type TallyStateOptions } from './feedbacks.js'
 
 type Presets = CompanionPresetDefinitions<ModuleTypes>
 type Section = CompanionPresetSection<ModuleTypes>
-/** The boolean feedbacks, which can style a button */
-type StyleFeedbackId = FeedbackId.TallyState | FeedbackId.TallyStateV5
-type PresetFeedback = {
-	[K in StyleFeedbackId]: { feedbackId: K; options: FeedbackSchema[K]['options'] }
-}[StyleFeedbackId]
 
 export const tallyPresetId = (address: number): string => `tally_${address}`
-export const v5PresetId = ({ screen, address }: V5Location): string => `screen_${screen}_tally_${address}`
+/** The one 5.0 preset, which a template group per screen repeats for each address */
+export const V5_PRESET_ID = 'tally_v5'
 
 /**
  * A display's label, green on preview, red on program. The text names the variable with the module's shortname, which
  * Companion rewrites to the connection's label.
  */
-function tallyPreset(
-	name: string,
-	labelVariable: string,
-	preview: PresetFeedback,
-	program: PresetFeedback,
-): Presets[string] {
+function tallyPreset(address: number, label: string): Presets[string] {
+	const options = (number: 'tally1' | 'tally2'): TallyStateOptions => ({
+		address,
+		number,
+		state: STATE_CHOICES[1].id,
+	})
 	return {
 		type: 'simple',
-		name,
+		name: `${address} (${label})`,
 		style: {
-			text: `$(tslumd-listener:${labelVariable})`,
+			text: `$(tslumd-listener:tally_${address}_label)`,
 			size: 18,
 			color: colors.white,
 			bgcolor: colors.black,
 		},
 		steps: [],
 		feedbacks: [
-			{ ...preview, style: { color: colors.white, bgcolor: colors.green } },
-			{ ...program, style: { color: colors.white, bgcolor: colors.red } },
+			{
+				feedbackId: FeedbackId.TallyState,
+				options: options('tally1'),
+				style: { color: colors.white, bgcolor: colors.green },
+			},
+			{
+				feedbackId: FeedbackId.TallyState,
+				options: options('tally2'),
+				style: { color: colors.white, bgcolor: colors.red },
+			},
 		],
 	}
 }
@@ -54,47 +58,116 @@ function tallyPreset(
 function v31Presets(self: ModuleInstance, presets: Presets): Section[] {
 	const addresses = sortedAddresses(self.displays)
 	for (const address of addresses) {
-		const feedback = (number: 'tally1' | 'tally2'): PresetFeedback => ({
-			feedbackId: FeedbackId.TallyState,
-			options: { address, number, state: STATE_CHOICES[1].id },
-		})
-		presets[tallyPresetId(address)] = tallyPreset(
-			`${address} (${self.displays.get(address)?.label ?? ''})`,
-			`tally_${address}_label`,
-			feedback('tally1'),
-			feedback('tally2'),
-		)
+		presets[tallyPresetId(address)] = tallyPreset(address, self.displays.get(address)?.label ?? '')
 	}
 	return addresses.length > 0
 		? [{ id: 'tally_state', name: 'Tally State', definitions: addresses.map(tallyPresetId) }]
 		: []
 }
 
-/** A section per screen. The text tally gives program and preview */
-function v5Presets(self: ModuleInstance, presets: Presets): Section[] {
-	const sections = new Map<number, string[]>()
-	for (const location of sortedLocations(self.screens)) {
-		const { screen, address } = location
-		const feedback = (colours: readonly TallyBits[]): PresetFeedback => ({
-			feedbackId: FeedbackId.TallyStateV5,
-			options: { screen, address, tally: V5_TALLY_CHOICES[0].id, colours: [...colours] },
-		})
-		const id = v5PresetId(location)
-		presets[id] = tallyPreset(
-			`${address} (${self.screens.get(screen)?.get(address)?.label ?? ''})`,
-			`screen_${screen}_tally_${address}_label`,
-			feedback(PREVIEW_COLOURS),
-			feedback(PROGRAM_COLOURS),
-		)
-		const ids = sections.get(screen)
-		if (ids) ids.push(id)
-		else sections.set(screen, [id])
+/** The 5.0 preset's local variables. The template groups set the screen and address */
+export const SCREEN_VARIABLE = 'screen'
+export const ADDRESS_VARIABLE = 'address'
+export const TALLY_VARIABLE = 'tally'
+export const TEXT_SIZE_VARIABLE = 'text_size'
+/** A percentage of the label element's height. About the size 18 of the 3.1 presets */
+export const DEFAULT_TEXT_SIZE = 40
+
+const expression = (value: string) => ({ isExpression: true, value }) as const
+/** A field of the data feedback's object. Undefined until the display is received, as the object is then null */
+const field = (name: keyof TallyDataV5): string => `$(local:${TALLY_VARIABLE})?.${name}`
+
+/**
+ * A 5.0 display's label in the colour of its text tally, over a square in each lower corner for its left and right
+ * tallies. Everything comes from one data feedback, for the screen and address in the button's local variables.
+ */
+function v5Preset(): CompanionLayeredButtonPresetDefinition<ModuleTypes> {
+	return {
+		type: 'layered',
+		name: 'TSL 5.0 Tally',
+		notes: `Change the "${SCREEN_VARIABLE}" and "${ADDRESS_VARIABLE}" local variables to show another display, and "${TEXT_SIZE_VARIABLE}" to resize the label.`,
+		localVariables: [
+			{ variableType: 'simple', variableName: SCREEN_VARIABLE, startupValue: 0 },
+			{ variableType: 'simple', variableName: ADDRESS_VARIABLE, startupValue: 1 },
+			{ variableType: 'simple', variableName: TEXT_SIZE_VARIABLE, startupValue: DEFAULT_TEXT_SIZE },
+			{
+				variableType: 'feedback',
+				variableName: TALLY_VARIABLE,
+				feedbackId: FeedbackId.TallyDataV5,
+				options: {
+					screen: expression(`$(local:${SCREEN_VARIABLE})`),
+					address: expression(`$(local:${ADDRESS_VARIABLE})`),
+					format: TALLY_FORMAT_CHOICES[2].id,
+				},
+			},
+		],
+		// The top bar would take height from the elements, so the corners would not be square
+		canvas: { decoration: ButtonGraphicsDecorationType.Border },
+		elements: [
+			{
+				type: 'box',
+				id: 'background',
+				name: 'Background',
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+				color: colors.black,
+			},
+			{
+				type: 'text',
+				id: 'label',
+				name: 'Label',
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100 - CORNER_SIZE - CORNER_MARGIN,
+				text: expression(`${field('label')} ?? ''`),
+				fontsize: expression(`$(local:${TEXT_SIZE_VARIABLE})`),
+				fontsizeAllowShrink: true,
+				// Off is black, which is 0 and would not show on the background, so it gives white
+				color: expression(`${field('text_tally')} || ${colors.white}`),
+				halign: 'center',
+				valign: 'center',
+			},
+			{
+				type: 'composite',
+				id: 'corners',
+				name: 'Left and Right Tallies',
+				elementId: CompositeElementId.TallyCorners,
+				x: 0,
+				y: 0,
+				width: 100,
+				height: 100,
+				options: {
+					lh_tally: expression(`${field('lh_tally')} ?? ${colors.black}`),
+					rh_tally: expression(`${field('rh_tally')} ?? ${colors.black}`),
+				},
+			},
+		],
+		feedbacks: [],
+		steps: [],
 	}
-	return [...sections].map(([screen, definitions]) => ({
+}
+
+/** A group per screen, with a button for each address received on it */
+function v5Presets(self: ModuleInstance, presets: Presets): Section[] {
+	const screens = Map.groupBy(sortedLocations(self.screens), ({ screen }) => screen)
+	if (screens.size === 0) return []
+	presets[V5_PRESET_ID] = v5Preset()
+	const groups = [...screens].map(([screen, locations]): CompanionPresetGroup<ModuleTypes> => ({
 		id: `screen_${screen}`,
-		name: `Screen ${screen} Tally State`,
-		definitions,
+		type: 'template',
+		name: `Screen ${screen}`,
+		presetId: V5_PRESET_ID,
+		templateVariableName: ADDRESS_VARIABLE,
+		templateValues: locations.map(({ address }) => ({
+			name: `${address} (${self.screens.get(screen)?.get(address)?.label ?? ''})`,
+			value: address,
+		})),
+		commonVariableValues: { [SCREEN_VARIABLE]: screen },
 	}))
+	return [{ id: 'tally_state', name: 'Tally State', definitions: groups }]
 }
 
 /** A button per display received in the protocol selected */

@@ -5,6 +5,7 @@ import {
 	type SomeCompanionConfigField,
 } from '@companion-module/base'
 import net from 'node:net'
+import { UpdateCompositeElements, type CompositeElementSchema } from './composites.js'
 import { GetConfigFields, type ModuleConfig, type Protocol } from './config.js'
 import { applyV31, applyV5, filterLabel, type Displays, type Screens } from './displays.js'
 import { UpdateFeedbacks, type FeedbackSchema } from './feedbacks.js'
@@ -39,6 +40,7 @@ export type ModuleTypes = {
 	actions: Record<string, never>
 	feedbacks: FeedbackSchema
 	variables: VariablesSchema
+	compositeElements: CompositeElementSchema
 }
 
 export { UpgradeScripts }
@@ -93,6 +95,8 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		this.config = config
 		this.#close()
 		this.#cancelDefinitions()
+		// Before the presets, which place them. They don't depend on the displays received
+		UpdateCompositeElements(this)
 		this.#updateDefinitions()
 		UpdateVariableValues(this)
 		this.#setModuleState(ModuleState.Waiting)

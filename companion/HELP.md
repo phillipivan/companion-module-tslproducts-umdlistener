@@ -91,4 +91,6 @@ Two more give everything known about a display as a JSON object, or null if it h
 ## Presets
 
 - TSL 3.1: a button for each address received, with the label from its variable, green on PVW and red on PGM.
-- TSL 5.0: the same for each display, grouped by screen. The text tally sets the colour: green for green, and red for red or amber.
+- TSL 5.0: a button for each address received, in a group per screen. The label is in the colour of the text tally, or white when that is off. The squares in the lower left and lower right corners are in the colours of the left and right tallies, and don't show when those are off. To show another display, change the button's `screen` and `address` local variables. `text_size` sets the size of the label, as a percentage of the height of its area. A label too long to fit is shrunk.
+
+The two squares are also available as an element, **TSL 5.0 Tally Corners**, to add to your own buttons. Give it the colours from a **TSL 5.0 Tally Data** feedback with **Tallies As** set to Button colour.

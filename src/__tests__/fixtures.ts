@@ -42,6 +42,7 @@ export interface FakeInstance {
 		setFeedbackDefinitions: Mock<(definitions: CompanionFeedbackDefinitions<FeedbackSchema>) => void>
 		setVariableDefinitions: Mock<ModuleInstance['setVariableDefinitions']>
 		setVariableValues: Mock<ModuleInstance['setVariableValues']>
+		setCompositeElementDefinitions: Mock<ModuleInstance['setCompositeElementDefinitions']>
 		setPresetDefinitions: Mock<(structure: unknown, presets: CompanionPresetDefinitions<ModuleTypes>) => void>
 	}
 	instance: ModuleInstance
@@ -68,6 +69,7 @@ export function fakeInstance(config: Partial<ModuleConfig> = {}): FakeInstance {
 		setFeedbackDefinitions: vi.fn(),
 		setVariableDefinitions: vi.fn(),
 		setVariableValues: vi.fn(),
+		setCompositeElementDefinitions: vi.fn(),
 		setPresetDefinitions: vi.fn(),
 	}
 	const instance = self as unknown as ModuleInstance

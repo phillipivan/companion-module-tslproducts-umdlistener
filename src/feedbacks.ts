@@ -74,9 +74,8 @@ export const COLOUR_CHOICES = [
 	{ id: 3, label: 'Amber' },
 ] as const satisfies DropdownChoice<TallyBits>[]
 
-/** Red is program and green preview, and amber is both */
+/** Red is program, and amber is program and preview */
 export const PROGRAM_COLOURS: readonly TallyBits[] = [COLOUR_CHOICES[1].id, COLOUR_CHOICES[3].id]
-export const PREVIEW_COLOURS: readonly TallyBits[] = [COLOUR_CHOICES[2].id, COLOUR_CHOICES[3].id]
 
 export const NO_ADDRESS = -1
 
