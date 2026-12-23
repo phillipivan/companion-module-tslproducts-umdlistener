@@ -156,6 +156,17 @@ describe('UDP', () => {
 		await until(() => values(instance)['screen_0_tally_1_label'] === 'CAM 1')
 		expect(values(instance)).toEqual({
 			module_state: ModuleState.Received,
+			last_message_timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as string,
+			last_message_host: '127.0.0.1',
+			last_message_data: {
+				screen: 0,
+				address: 1,
+				label: 'CAM 1',
+				text_tally: 1,
+				rh_tally: 1,
+				lh_tally: 1,
+				brightness: 3,
+			},
 			screen_0_tally_1_label: 'CAM 1',
 			screen_0_tally_1_text_tally: 1,
 			screen_0_tally_1_rh_tally: 1,
@@ -269,6 +280,76 @@ describe('UDP', () => {
 		} finally {
 			blocker.close()
 		}
+	})
+})
+
+describe('last message variables', () => {
+	const last = (instance: Mocked, field: string) => values(instance)[`last_message_${field}`]
+
+	it('are defined, and empty, before any message', async () => {
+		const instance = await start()
+		expect(['timestamp', 'host', 'data'].map((f) => last(instance, f))).toEqual(['', '', ''])
+	})
+
+	it('give the last message of a packet, with the label filter applied', async () => {
+		const instance = await start({ filter: ' (FSFC)' })
+		await until(statusOk(instance))
+		await sendUdp(instance.config.port, Buffer.concat([v31(1, 0x31, 'ONE'), v31(2, 0x32, 'TWO (FSFC)')]))
+		await until(() => last(instance, 'host') === '127.0.0.1')
+		expect(last(instance, 'data')).toEqual({
+			address: 2,
+			label: 'TWO',
+			tally1: false,
+			tally2: true,
+			tally3: false,
+			tally4: false,
+		})
+	})
+
+	it('update for a message that changes nothing, but not for data with no message in it', async () => {
+		const instance = await start()
+		await until(statusOk(instance))
+		await sendUdp(instance.config.port, v31(1, 0x31, 'ONE'))
+		await until(() => last(instance, 'timestamp') !== '')
+		const first = last(instance, 'timestamp') as string
+		await sleep(5)
+		await sendUdp(instance.config.port, v31(1, 0x31, 'ONE'))
+		await until(() => last(instance, 'timestamp') !== first)
+		const second = last(instance, 'timestamp') as string
+		expect(Date.parse(second)).toBeGreaterThan(Date.parse(first))
+		await sleep(5)
+		await sendUdp(instance.config.port, v31(1, 0x31, 'SHORT').subarray(0, 10))
+		await until(() => instance.log.mock.calls.some(([, message]) => message.includes('too short')))
+		expect(last(instance, 'timestamp')).toBe(second)
+	})
+
+	it('give a TCP sender as plain IPv4, though the server reports it mapped to IPv6', async () => {
+		const instance = await start({ porttype: 'tcp' })
+		await until(statusOk(instance))
+		const socket = await connectTcp(instance.config.port)
+		socket.write(v31(1, 0x31, 'ONE'))
+		await until(() => last(instance, 'host') !== '')
+		expect(last(instance, 'host')).toBe('127.0.0.1')
+		socket.destroy()
+	})
+
+	it('follow the tally format, and stay through a config change', async () => {
+		const instance = await start({ protocol: 'tsl5.0' })
+		await until(statusOk(instance))
+		await sendUdp(instance.config.port, v5([{ index: 1, control: control({ text: 1 }), text: 'A' }]))
+		await until(() => last(instance, 'host') !== '')
+		const timestamp = last(instance, 'timestamp')
+		await instance.configUpdated({ ...instance.config, tallyFormat: 'name' })
+		expect(last(instance, 'data')).toMatchObject({ text_tally: 'red', rh_tally: 'off' })
+		expect(last(instance, 'timestamp')).toBe(timestamp)
+	})
+
+	it('are not set by a sender not in Only Accept From', async () => {
+		const instance = await start({ allowedHosts: '10.9.9.9', verbose: true })
+		await until(statusOk(instance))
+		await sendUdp(instance.config.port, v31(1, 0x31, 'ONE'))
+		await until(() => instance.log.mock.calls.some(([, message]) => message.startsWith('Ignored data')))
+		expect(last(instance, 'host')).toBe('')
 	})
 })
 

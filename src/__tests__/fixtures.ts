@@ -1,14 +1,13 @@
 import { vi, type Mock } from 'vitest'
 import type { CompanionFeedbackDefinitions, CompanionPresetDefinitions } from '@companion-module/base'
 import type { ModuleConfig } from '../config.js'
+import type { TallyData, TallyDataV5 } from '../data.js'
 import type { Displays, Screens } from '../displays.js'
 import {
 	FeedbackId,
 	UpdateFeedbacks,
 	type FeedbackSchema,
-	type TallyData,
 	type TallyDataOptions,
-	type TallyDataV5,
 	type TallyDataV5Options,
 	type TallyStateOptions,
 	type TallyStateV5Options,

@@ -1,8 +1,9 @@
 import type { CompanionVariableDefinitions } from '@companion-module/base'
 import { formatTally, type TallyColourName, type TallyFormat } from './colours.js'
+import { tallyDataOf, tallyDataV5Of, type TallyData, type TallyDataV5 } from './data.js'
 import type ModuleInstance from './main.js'
 import { sortedAddresses, sortedLocations, type Display, type V5Display, type V5Location } from './displays.js'
-import type { TallyBits } from './tsl.js'
+import type { TallyBits, V31Message, V5Message } from './tsl.js'
 
 /** The module_state values. Kept as 1.x wrote them, as triggers may compare against them */
 export const ModuleState = {
@@ -19,8 +20,23 @@ type TallyField = 'pvw' | 'pgm' | 'tally1' | 'tally2' | 'tally3' | 'tally4'
 type V5TallyField = 'text_tally' | 'rh_tally' | 'lh_tally'
 type V5Field = V5TallyField | 'brightness'
 
+/** The last display message received, from any sender */
+export type LastMessage = {
+	time: Date
+	/** The sender's IP address */
+	host: string
+	/** As sent, but with the label filter applied. A broadcast keeps the broadcast address */
+	message: V31Message | V5Message
+}
+
 /** 3.1 variables are per address, and 5.0 ones per screen and address */
-export type VariablesSchema = { module_state: ModuleState } & {
+export type VariablesSchema = {
+	module_state: ModuleState
+	/** ISO 8601, in UTC */
+	last_message_timestamp: string
+	last_message_host: string
+	last_message_data: TallyData | TallyDataV5
+} & {
 	[K in `tally_${number}_label`]: string
 } & {
 	[K in `tally_${number}_${TallyField}`]: TrueFalse
@@ -48,10 +64,13 @@ const V5_FIELDS = [
 	['brightness', 'Brightness'],
 ] as const satisfies [V5Field, string][]
 
-/** module_state, and a set for each display received in the protocol selected */
+/** module_state, the last message, and a set for each display received in the protocol selected */
 export function UpdateVariableDefinitions(self: ModuleInstance): void {
 	const definitions: CompanionVariableDefinitions<VariablesSchema> = {
 		module_state: { name: 'Module State' },
+		last_message_timestamp: { name: 'Last Message Timestamp' },
+		last_message_host: { name: 'Last Message Host' },
+		last_message_data: { name: 'Last Message Tally Data' },
 	}
 	if (self.config.protocol === 'tsl5.0') {
 		for (const { screen, address } of sortedLocations(self.screens)) {
@@ -128,8 +147,23 @@ export function setV5Values(self: ModuleInstance, locations: Iterable<V5Location
 	setValues(self, values)
 }
 
-/** Sets the variables of every display received in the protocol selected */
+/** Sets the last message variables, if there has been one */
+export function setLastMessageValues(self: ModuleInstance): void {
+	if (!self.lastMessage) return
+	const { time, host, message } = self.lastMessage
+	self.setVariableValues({
+		last_message_timestamp: time.toISOString(),
+		last_message_host: host,
+		last_message_data:
+			'screen' in message
+				? tallyDataV5Of(message, message, self.config.tallyFormat)
+				: tallyDataOf(message.address, message),
+	})
+}
+
+/** Sets the last message variables, and those of every display received in the protocol selected */
 export function UpdateVariableValues(self: ModuleInstance): void {
+	setLastMessageValues(self)
 	if (self.config.protocol === 'tsl5.0') setV5Values(self, sortedLocations(self.screens))
 	else setV31Values(self, self.displays.keys())
 }

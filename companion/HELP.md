@@ -46,6 +46,11 @@ This module inherently has no actions. If you wish to perform an action based on
 ## Variables
 
 - `module_state`
+- `last_message_timestamp`: when the last tally message arrived, in UTC, such as `2026-12-23T03:05:13.123Z`
+- `last_message_host`: the IP address it came from
+- `last_message_data`: the message as a JSON object, in the same form as the Tally Data feedbacks give. For TSL 5.0, its tallies are in the format set by **Tally Variables As**.
+
+These update with every message, even one that changes nothing, and are empty until the first. Where a packet holds several, they give the last. For the number of seconds since the last message, use `(unixNow() - parseDate($(tslumd-listener:last_message_timestamp))) / 1000`. A field of the data is read with a dot, as in `$(tslumd-listener:last_message_data)?.label`.
 
 TSL 3.1, for each address `X` received:
 

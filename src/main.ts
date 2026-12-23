@@ -6,10 +6,10 @@ import {
 } from '@companion-module/base'
 import net from 'node:net'
 import { GetConfigFields, type ModuleConfig, type Protocol } from './config.js'
-import { applyV31, applyV5, type Displays, type Screens } from './displays.js'
+import { applyV31, applyV5, filterLabel, type Displays, type Screens } from './displays.js'
 import { UpdateFeedbacks, type FeedbackSchema } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
-import { isAllowed, parseAllowedHosts, type AllowedHosts } from './hosts.js'
+import { isAllowed, normaliseAddress, parseAllowedHosts, type AllowedHosts } from './hosts.js'
 import { FeedbackSubscriptions } from './subscriptions.js'
 import {
 	parseV31Datagram,
@@ -24,10 +24,12 @@ import { UpgradeScripts } from './upgrades.js'
 import { unhandledOption } from './util.js'
 import {
 	ModuleState,
+	setLastMessageValues,
 	setV31Values,
 	setV5Values,
 	UpdateVariableDefinitions,
 	UpdateVariableValues,
+	type LastMessage,
 	type VariablesSchema,
 } from './variables.js'
 
@@ -49,7 +51,7 @@ export { UpgradeScripts }
 export const DEFINITIONS_DELAY_MS = 100
 
 /** Parses what one socket received, and applies the messages in it */
-type Receive = (data: Buffer) => void
+type Receive = (data: Buffer, host: string) => void
 
 export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	config!: ModuleConfig // Set in init()
@@ -58,6 +60,8 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	readonly displays: Displays = new Map()
 	/** The last 5.0 state received, by screen and address. Kept across config changes */
 	readonly screens: Screens = new Map()
+	/** The last display message received. Kept across config changes */
+	lastMessage: LastMessage | undefined
 	/** The 3.1 tally feedbacks in use, by the address each reads */
 	readonly tallyFeedbacks = new FeedbackSubscriptions()
 	/** The 5.0 tally feedbacks in use, by the v5Key of the display each reads */
@@ -163,14 +167,14 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	#receiver(protocol: Protocol, transport: 'udp' | 'tcp'): Receive | undefined {
 		switch (protocol) {
 			case 'tsl3.1': {
-				if (transport === 'udp') return (data) => this.#applyV31(parseV31Datagram(data, this.#warn))
+				if (transport === 'udp') return (data, host) => this.#applyV31(parseV31Datagram(data, this.#warn), host)
 				const decoder = new V31Decoder()
-				return (data) => this.#applyV31(decoder.push(data))
+				return (data, host) => this.#applyV31(decoder.push(data), host)
 			}
 			case 'tsl5.0': {
-				if (transport === 'udp') return (data) => this.#applyV5(parseV5Datagram(data, this.#warn))
+				if (transport === 'udp') return (data, host) => this.#applyV5(parseV5Datagram(data, this.#warn), host)
 				const decoder = new V5Decoder(this.#warn)
-				return (data) => this.#applyV5(decoder.push(data))
+				return (data, host) => this.#applyV5(decoder.push(data), host)
 			}
 			default:
 				return unhandledOption(protocol, undefined)
@@ -194,7 +198,12 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 			this.#setModuleState(ModuleState.ListeningUdp)
 		})
 		socket.on('message', (data, rinfo) => {
-			if (this.#udp === socket) this.#received(data, receive, rinfo.address)
+			if (this.#udp !== socket) return
+			if (!isAllowed(this.#allowedHosts, rinfo.address)) {
+				if (this.config.verbose) this.log('debug', `Ignored data from ${rinfo.address}, not in Only Accept From`)
+				return
+			}
+			this.#received(data, receive, rinfo.address)
 		})
 		socket.bind(port)
 	}
@@ -224,8 +233,10 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 			socket.destroy()
 			return
 		}
-		const peer = `${socket.remoteAddress}:${socket.remotePort}`
-		if (!isAllowed(this.#allowedHosts, socket.remoteAddress)) {
+		// Read now, as it is undefined once the connection has closed
+		const host = socket.remoteAddress ?? ''
+		const peer = `${host}:${socket.remotePort}`
+		if (!isAllowed(this.#allowedHosts, host)) {
 			if (this.config.verbose) this.log('debug', `Refused a TCP connection from ${peer}, not in Only Accept From`)
 			socket.destroy()
 			return
@@ -234,7 +245,7 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		this.#tcpSockets.add(socket)
 		this.log('debug', `TSL TCP Server connection opened from ${peer}.`)
 		// No encoding is set, so data always arrives as a Buffer
-		socket.on('data', (data) => this.#received(Buffer.from(data), receive))
+		socket.on('data', (data) => this.#received(Buffer.from(data), receive, host))
 		// Without a listener, a sender resetting the connection would crash the module
 		socket.on('error', (err) => this.log('warn', `TSL TCP connection from ${peer} failed: ${err.message}`))
 		socket.on('close', () => {
@@ -262,18 +273,26 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		this.#setModuleState(ModuleState.Error)
 	}
 
-	/** @param source the sender's address, for UDP. A TCP connection is checked once, when it opens */
-	#received(data: Buffer, receive: Receive | undefined, source?: string): void {
-		if (source !== undefined && !isAllowed(this.#allowedHosts, source)) {
-			if (this.config.verbose) this.log('debug', `Ignored data from ${source}, not in Only Accept From`)
-			return
-		}
+	#received(data: Buffer, receive: Receive | undefined, host: string): void {
 		if (this.config.verbose) this.log('debug', `Received data: ${data.toString('hex')}`)
 		this.#setModuleState(ModuleState.Received)
-		receive?.(data)
+		receive?.(data, host)
 	}
 
-	#applyV31(messages: V31Message[]): void {
+	/** Of the messages in one packet or read, the last. Set whether or not it changes a display's state */
+	#setLastMessage(messages: (V31Message | V5Message)[], host: string): void {
+		const message = messages.at(-1)
+		if (!message) return
+		this.lastMessage = {
+			time: new Date(),
+			host: normaliseAddress(host),
+			message: { ...message, label: filterLabel(message.label, this.config.filter ?? '') },
+		}
+		setLastMessageValues(this)
+	}
+
+	#applyV31(messages: V31Message[], host: string): void {
+		this.#setLastMessage(messages, host)
 		const { added, changed } = applyV31(this.displays, messages, this.config.filter ?? '')
 		if (added.size > 0) this.#scheduleDefinitions()
 		if (changed.size === 0) return
@@ -281,7 +300,8 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		this.#checkFeedbacksFor(this.tallyFeedbacks, changed)
 	}
 
-	#applyV5(messages: V5Message[]): void {
+	#applyV5(messages: V5Message[], host: string): void {
+		this.#setLastMessage(messages, host)
 		const { added, changed } = applyV5(this.screens, messages, this.config.filter ?? '')
 		if (added) this.#scheduleDefinitions()
 		if (changed.size === 0) return

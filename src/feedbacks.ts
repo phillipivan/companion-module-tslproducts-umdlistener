@@ -7,7 +7,8 @@ import {
 	type DropdownChoice,
 } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { colors, formatTally, TALLY_FORMAT_CHOICES, type TallyColourName, type TallyFormat } from './colours.js'
+import { colors, TALLY_FORMAT_CHOICES, type TallyFormat } from './colours.js'
+import { tallyDataOf, tallyDataV5Of, type TallyData, type TallyDataV5 } from './data.js'
 import { sortedAddresses, v5Key, type Displays, type V5Display } from './displays.js'
 import { V5_BROADCAST, type TallyBits } from './tsl.js'
 import { unhandledOption } from './util.js'
@@ -39,14 +40,6 @@ export type TallyStateV5Options = { screen: number; address: number; tally: V5Ta
 
 export type TallyDataOptions = { address: number }
 export type TallyDataV5Options = { screen: number; address: number; format: TallyFormat }
-
-/** What the 3.1 data feedback gives. Named as the variables are */
-export type TallyData = { address: number; label: string } & Record<TallyNumber, boolean>
-/** What the 5.0 data feedback gives. Named as the variables are */
-export type TallyDataV5 = { screen: number; address: number; label: string; brightness: TallyBits } & Record<
-	V5Tally,
-	number | TallyColourName
->
 
 export type FeedbackSchema = {
 	[FeedbackId.TallyState]: { type: 'boolean'; options: TallyStateOptions }
@@ -255,9 +248,7 @@ function tallyData(self: ModuleInstance): CompanionValueFeedbackDefinition<Tally
 			const address = Number(options.address)
 			self.tallyFeedbacks.subscribe(id, address)
 			const display = self.displays.get(address)
-			if (!display) return null
-			const [tally1, tally2, tally3, tally4] = display.tallies
-			return { address, label: display.label, tally1, tally2, tally3, tally4 }
+			return display ? tallyDataOf(address, display) : null
 		},
 		unsubscribe: ({ id }) => self.tallyFeedbacks.unsubscribe(id),
 	}
@@ -286,16 +277,7 @@ function tallyDataV5(self: ModuleInstance): CompanionValueFeedbackDefinition<Tal
 			const address = Number(options.address)
 			self.tallyV5Feedbacks.subscribe(id, v5Key({ screen, address }))
 			const display = self.screens.get(screen)?.get(address)
-			if (!display) return null
-			return {
-				screen,
-				address,
-				label: display.label,
-				text_tally: formatTally(display.textTally, options.format),
-				rh_tally: formatTally(display.rhTally, options.format),
-				lh_tally: formatTally(display.lhTally, options.format),
-				brightness: display.brightness,
-			}
+			return display ? tallyDataV5Of({ screen, address }, display, options.format) : null
 		},
 		unsubscribe: ({ id }) => self.tallyV5Feedbacks.unsubscribe(id),
 	}
