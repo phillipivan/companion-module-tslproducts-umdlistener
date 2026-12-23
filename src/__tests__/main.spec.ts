@@ -30,8 +30,17 @@ vi.mock('@companion-module/base', async (importOriginal) => {
 		log = vi.fn()
 		updateStatus = vi.fn()
 		setFeedbackDefinitions = vi.fn()
-		setVariableDefinitions = vi.fn()
-		setVariableValues = vi.fn()
+		/** The values Companion holds. As its host does, a value is dropped unless its variable is already defined */
+		readonly hostValues = new Map<string, unknown>()
+		setVariableDefinitions = vi.fn((definitions: Record<string, unknown>) => {
+			for (const id of this.hostValues.keys()) if (!(id in definitions)) this.hostValues.delete(id)
+			for (const id of Object.keys(definitions)) if (!this.hostValues.has(id)) this.hostValues.set(id, '')
+		})
+		setVariableValues = vi.fn((values: Record<string, unknown>) => {
+			for (const [id, value] of Object.entries(values)) {
+				if (this.hostValues.has(id)) this.hostValues.set(id, value ?? '')
+			}
+		})
 		setPresetDefinitions = vi.fn()
 		checkFeedbacksById = vi.fn()
 		checkFeedbacks = vi.fn()
@@ -48,7 +57,9 @@ type MockedKey =
 	| 'setPresetDefinitions'
 	| 'checkFeedbacksById'
 /** The instance, with the faked InstanceBase methods typed as the mocks they are */
-type Mocked = Omit<ModuleInstance, MockedKey> & { [K in MockedKey]: Mock<ModuleInstance[K]> }
+type Mocked = Omit<ModuleInstance, MockedKey> & { [K in MockedKey]: Mock<ModuleInstance[K]> } & {
+	readonly hostValues: ReadonlyMap<string, unknown>
+}
 
 type TallyCallback = (event: { id: string; options: Record<string, unknown> }) => boolean
 
@@ -106,9 +117,9 @@ async function connectTcp(port: number): Promise<net.Socket> {
 	return socket
 }
 
-/** Every variable value set so far, merged */
+/** The variable values Companion would show */
 function values(instance: Mocked): Record<string, unknown> {
-	return Object.assign({}, ...instance.setVariableValues.mock.calls.map(([v]) => v)) as Record<string, unknown>
+	return Object.fromEntries(instance.hostValues)
 }
 
 function tallyCallback(instance: Mocked): TallyCallback {
@@ -133,6 +144,31 @@ describe('UDP', () => {
 			tally_5_pgm: 'False',
 			tally_5_tally1: 'True',
 			tally_5_tally4: 'True',
+		})
+	})
+
+	it('sets the values of a new address once its variables are defined', async () => {
+		// Captured from a sender on 2026-12-23. The values were sent before the definitions, so Companion dropped them,
+		// and the same packet repeated changes nothing, so they stayed empty
+		const instance = await start({ protocol: 'tsl5.0' })
+		await until(statusOk(instance))
+		await sendUdp(instance.config.port, Buffer.from('0f00000000000100d500050043414d2031', 'hex'))
+		await until(() => values(instance)['tally_1_label'] === 'CAM 1')
+		expect(values(instance)).toEqual({
+			module_state: ModuleState.Received,
+			tally_1_label: 'CAM 1',
+			tally_1_pvw: 'False',
+			tally_1_pgm: 'True',
+			tally_1_tally1: 'False',
+			tally_1_tally2: 'True',
+			tally_1_tally3: 'False',
+			tally_1_tally4: 'False',
+			tally_1_rh_tally: 1,
+			tally_1_text_tally: 1,
+			tally_1_lh_tally: 1,
+			tally_1_brightness: 3,
+			tally_1_reserved: 0,
+			tally_1_control_data: 0,
 		})
 	})
 

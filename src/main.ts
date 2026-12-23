@@ -28,8 +28,8 @@ export { UpgradeScripts }
 
 /**
  * How long after a new address arrives to update the definitions that list addresses. A sender usually reports every
- * address at once on connecting, and this sets them once for the lot rather than once per address. Variable values
- * don't wait: Companion keeps them whether or not they are defined yet.
+ * address at once on connecting, and this sets them once for the lot rather than once per address. Companion drops the
+ * value of a variable not yet defined, so a new address's values are set again once its definitions are.
  */
 export const DEFINITIONS_DELAY_MS = 100
 
@@ -90,6 +90,7 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		this.#definitionsTimer ??= setTimeout(() => {
 			this.#definitionsTimer = undefined
 			this.#updateDefinitions()
+			UpdateVariableValues(this)
 		}, DEFINITIONS_DELAY_MS)
 	}
 
