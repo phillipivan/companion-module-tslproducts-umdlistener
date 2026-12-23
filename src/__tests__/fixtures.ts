@@ -21,6 +21,7 @@ export const CONFIG: ModuleConfig = {
 	port: 9800,
 	porttype: 'udp',
 	protocol: 'tsl3.1',
+	tallyFormat: 'number',
 	allowedHosts: '',
 	filter: '',
 	verbose: false,

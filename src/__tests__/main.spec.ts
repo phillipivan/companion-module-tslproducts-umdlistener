@@ -434,6 +434,28 @@ describe('config changes', () => {
 		expect(values(instance)['tally_5_label']).toBe('CAM 5')
 	})
 
+	it('gives the 5.0 tally variables in the format chosen, for displays already received and new changes', async () => {
+		const instance = await start({ protocol: 'tsl5.0' })
+		await until(statusOk(instance))
+		const send = async (text: number) => {
+			const packet = v5([{ index: 1, control: control({ text, rh: 2, lh: 3, brightness: 3 }), text: 'A' }])
+			await sendUdp(instance.config.port, packet)
+		}
+		const tallies = () =>
+			['text_tally', 'rh_tally', 'lh_tally', 'brightness'].map((f) => values(instance)[`screen_0_tally_1_${f}`])
+		await send(1)
+		await until(() => values(instance)['screen_0_tally_1_label'] === 'A')
+		expect(tallies()).toEqual([1, 2, 3, 3])
+		await instance.configUpdated({ ...instance.config, tallyFormat: 'colour' })
+		expect(tallies()).toEqual([0xff0000, 0x00ff00, 0xffbf00, 3])
+		instance.updateStatus.mockClear()
+		await instance.configUpdated({ ...instance.config, tallyFormat: 'name' })
+		expect(tallies()).toEqual(['red', 'green', 'amber', 3])
+		await until(statusOk(instance))
+		await send(0)
+		await until(() => tallies()[0] === 'off')
+	})
+
 	it('reports bad config for an entry in Only Accept From that is not an IP address', async () => {
 		const instance = await start({ allowedHosts: '127.0.0.1, switcher.local' })
 		expect(instance.updateStatus).toHaveBeenCalledWith(InstanceStatus.BadConfig, 'Not an IP address: switcher.local')

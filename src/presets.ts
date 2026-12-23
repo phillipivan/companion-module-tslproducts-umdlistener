@@ -1,4 +1,5 @@
 import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
+import { colors } from './colours.js'
 import type ModuleInstance from './main.js'
 import type { ModuleTypes } from './main.js'
 import { sortedAddresses, sortedLocations, type V5Location } from './displays.js'
@@ -8,7 +9,6 @@ import {
 	PROGRAM_COLOURS,
 	STATE_CHOICES,
 	V5_TALLY_CHOICES,
-	colors,
 	type FeedbackSchema,
 } from './feedbacks.js'
 import type { TallyBits } from './tsl.js'

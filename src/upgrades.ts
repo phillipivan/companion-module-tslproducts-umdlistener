@@ -108,4 +108,17 @@ export const UpgradeScripts: CompanionStaticUpgradeScript<ModuleConfig>[] = [
 			updatedFeedbacks: protocol === 'tsl5.0' ? props.feedbacks.filter(toV5Feedback) : [],
 		}
 	},
+
+	// 3: the new tallyFormat field starts as numbers, which is how the variables were given before it
+	function tallyFormat(
+		_context: CompanionUpgradeContext<ModuleConfig>,
+		props: CompanionStaticUpgradeProps<ModuleConfig, undefined>,
+	): CompanionStaticUpgradeResult<ModuleConfig, undefined> {
+		return {
+			updatedConfig:
+				props.config && props.config.tallyFormat === undefined ? { ...props.config, tallyFormat: 'number' } : null,
+			updatedActions: [],
+			updatedFeedbacks: [],
+		}
+	},
 ]

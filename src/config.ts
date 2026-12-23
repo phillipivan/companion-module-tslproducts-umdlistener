@@ -1,5 +1,6 @@
 import type { DropdownChoice, SomeCompanionConfigField } from '@companion-module/base'
 import fs from 'node:fs'
+import { TALLY_FORMAT_CHOICES, type TallyFormat } from './colours.js'
 
 export const PortType = ['tcp', 'udp'] as const
 export type PortType = (typeof PortType)[number]
@@ -12,6 +13,8 @@ export type ModuleConfig = {
 	port: number
 	porttype: PortType
 	protocol: Protocol
+	/** How the 5.0 variables give the text, right and left tallies */
+	tallyFormat: TallyFormat
 	/** IP addresses to accept data from, separated by commas or spaces. Empty accepts any */
 	allowedHosts: string
 	/** Text removed from every label */
@@ -119,6 +122,17 @@ export function GetConfigFields(env: HostEnvironment = hostEnvironment()): SomeC
 			label: 'TSL Protocol Version',
 			choices: PROTOCOL_CHOICES,
 			tooltip: 'TSL 4.0 senders can use TSL 3.1: the 4.0 colour data is ignored',
+		},
+		{
+			type: 'dropdown',
+			id: 'tallyFormat',
+			width: 8,
+			default: TALLY_FORMAT_CHOICES[0].id,
+			label: 'Tally Variables As',
+			choices: TALLY_FORMAT_CHOICES,
+			tooltip:
+				'How the text, right and left tally variables give their colour. Button colour gives a number to use as a background or text colour. Off is black',
+			isVisibleExpression: `$(options:protocol) === '${PROTOCOL_CHOICES[1].id}'`,
 		},
 		{
 			type: 'textinput',

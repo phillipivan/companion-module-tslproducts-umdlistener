@@ -9,6 +9,7 @@ Requires Companion 5.1 or later.
 - Enter the listening port that Companion should use to listen for the incoming data.
 - Select whether to listen via TCP or UDP.
 - Select the Protocol Version to use. A TSL 4.0 sender works with TSL 3.1 selected: its 4.0 colour data is ignored.
+- **Tally Variables As** (TSL 5.0 only): how the text, right and left tally variables give their colour. See [Tally formats](#tally-formats).
 - **Only Accept From**: the IP addresses of the senders to accept, separated by commas. Leave it empty to accept any sender. Hostnames are not looked up. Over TCP, a connection from any other address is refused.
 - **Label Filter**: text removed from every label, wherever it appears.
 
@@ -32,7 +33,7 @@ The two protocols have their own variables, feedbacks and presets, and only thos
 
 Earlier versions ignored the screen, and read the text tally as PVW and PGM.
 
-- **Variables have new names, and must be changed by hand** wherever buttons, triggers or expressions use them. `tally_X_label` is now `screen_S_tally_X_label`, and the tally and brightness variables likewise. In place of `tally_X_pgm`, check whether `screen_S_tally_X_text_tally` is 1 or 3, and in place of `tally_X_pvw`, 2 or 3. `tally_X_tally1` to `tally_X_tally4`, `tally_X_reserved` and `tally_X_control_data` have been removed.
+- **Variables have new names, and must be changed by hand** wherever buttons, triggers or expressions use them. `tally_X_label` is now `screen_S_tally_X_label`, and the tally and brightness variables likewise. In place of `tally_X_pgm`, check whether `screen_S_tally_X_text_tally` is 1 or 3 (with **Tally Variables As** set to Number), and in place of `tally_X_pvw`, 2 or 3. `tally_X_tally1` to `tally_X_tally4`, `tally_X_reserved` and `tally_X_control_data` have been removed.
 - **Feedbacks are converted**, to the text tally on screen 0. If your sender uses another screen, change it in each feedback.
 - **Buttons made from presets** have their feedbacks converted, but their text uses the old label variable, so change that or place the preset again.
 
@@ -55,8 +56,20 @@ TSL 3.1, for each address `X` received:
 TSL 5.0, for each address `X` received on screen `S`:
 
 - `screen_S_tally_X_label`
-- `screen_S_tally_X_text_tally`, `screen_S_tally_X_rh_tally` and `screen_S_tally_X_lh_tally` (0 off, 1 red, 2 green, 3 amber)
+- `screen_S_tally_X_text_tally`, `screen_S_tally_X_rh_tally` and `screen_S_tally_X_lh_tally`, in the format set by **Tally Variables As** in the configuration
 - `screen_S_tally_X_brightness` (0 to 3)
+
+### Tally formats
+
+A TSL 5.0 tally can be given as:
+
+| Format        | Off   | Red   | Green   | Amber   |
+| ------------- | ----- | ----- | ------- | ------- |
+| Number        | 0     | 1     | 2       | 3       |
+| Name          | `off` | `red` | `green` | `amber` |
+| Button colour | black | red   | green   | amber   |
+
+Button colour is a number to use as a button's background or text colour. For example, set the background to the expression `$(tslumd-listener:screen_0_tally_1_text_tally)`, with your connection's label in place of `tslumd-listener`.
 
 ## Feedbacks
 
@@ -68,10 +81,7 @@ Both are false for a display not yet received.
 Two more give everything known about a display as a JSON object, or null if it has not been received. They can be used wherever Companion takes a feedback's value, such as a local variable on a button. Read one field of it in an expression with a dot: `$(local:tally)?.label`.
 
 - **Tally Data** (TSL 3.1), for an address: `{ "address": 1, "label": "CAM 1", "tally1": false, "tally2": true, "tally3": false, "tally4": false }`
-- **TSL 5.0 Tally Data**, for an address on a screen: `{ "screen": 0, "address": 1, "label": "CAM 1", "text_tally": 1, "rh_tally": 1, "lh_tally": 1, "brightness": 3 }`. **Tallies As** sets how the three tallies are given:
-  - **Number**: as the variables are, 0 off, 1 red, 2 green, 3 amber
-  - **Name**: `"off"`, `"red"`, `"green"` or `"amber"`
-  - **Button colour**: a number to use as a button's background or text colour. Off is black. With the result in a local variable called `tally`, set the background to the expression `$(local:tally)?.text_tally ?? 0`.
+- **TSL 5.0 Tally Data**, for an address on a screen: `{ "screen": 0, "address": 1, "label": "CAM 1", "text_tally": 1, "rh_tally": 1, "lh_tally": 1, "brightness": 3 }`. **Tallies As** sets the [format](#tally-formats) of the three tallies, separately from the variables. With Button colour, and the result in a local variable called `tally`, set a button's background to the expression `$(local:tally)?.text_tally ?? 0`.
 
 ## Presets
 

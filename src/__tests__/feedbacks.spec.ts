@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { TallyFormat } from '../colours.js'
 import { v5Key } from '../displays.js'
 import {
 	addressChoices,
@@ -7,7 +8,6 @@ import {
 	tallyIndex,
 	TallyNumber,
 	UpdateFeedbacks,
-	type TallyFormat,
 	type TallyStateV5Options,
 	type V5Tally,
 } from '../feedbacks.js'

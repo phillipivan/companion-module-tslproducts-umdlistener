@@ -109,3 +109,17 @@ describe('5.0 screens upgrade', () => {
 		expect(v5Screens(v5Context, props(null, [dynamic])).updatedFeedbacks).toEqual([])
 	})
 })
+
+describe('tally format upgrade', () => {
+	const tallyFormat = UpgradeScripts[3]
+
+	it('starts a config without the field as numbers', () => {
+		const { tallyFormat: _tallyFormat, ...before } = CONFIG
+		expect(tallyFormat(context, props(before as ModuleConfig)).updatedConfig).toEqual(CONFIG)
+	})
+
+	it('leaves a config with the field, and no config, alone', () => {
+		expect(tallyFormat(context, props({ ...CONFIG, tallyFormat: 'name' })).updatedConfig).toBeNull()
+		expect(tallyFormat(context, props(null)).updatedConfig).toBeNull()
+	})
+})

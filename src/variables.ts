@@ -1,4 +1,5 @@
 import type { CompanionVariableDefinitions } from '@companion-module/base'
+import { formatTally, type TallyColourName, type TallyFormat } from './colours.js'
 import type ModuleInstance from './main.js'
 import { sortedAddresses, sortedLocations, type Display, type V5Display, type V5Location } from './displays.js'
 import type { TallyBits } from './tsl.js'
@@ -15,7 +16,8 @@ export type ModuleState = (typeof ModuleState)[keyof typeof ModuleState]
 
 type TrueFalse = 'True' | 'False'
 type TallyField = 'pvw' | 'pgm' | 'tally1' | 'tally2' | 'tally3' | 'tally4'
-type V5Field = 'text_tally' | 'rh_tally' | 'lh_tally' | 'brightness'
+type V5TallyField = 'text_tally' | 'rh_tally' | 'lh_tally'
+type V5Field = V5TallyField | 'brightness'
 
 /** 3.1 variables are per address, and 5.0 ones per screen and address */
 export type VariablesSchema = { module_state: ModuleState } & {
@@ -25,7 +27,9 @@ export type VariablesSchema = { module_state: ModuleState } & {
 } & {
 	[K in `screen_${number}_tally_${number}_label`]: string
 } & {
-	[K in `screen_${number}_tally_${number}_${V5Field}`]: TallyBits
+	[K in `screen_${number}_tally_${number}_${V5TallyField}`]: number | TallyColourName
+} & {
+	[K in `screen_${number}_tally_${number}_brightness`]: TallyBits
 }
 
 const TALLY_FIELDS = [
@@ -85,13 +89,17 @@ function displayValues(address: number, display: Display): Partial<VariablesSche
 	return values
 }
 
-/** The variable values for one 5.0 display */
-function v5DisplayValues({ screen, address }: V5Location, display: V5Display): Partial<VariablesSchema> {
+/** The variable values for one 5.0 display, with its tallies in the format given */
+function v5DisplayValues(
+	{ screen, address }: V5Location,
+	display: V5Display,
+	format: TallyFormat,
+): Partial<VariablesSchema> {
 	const values: Partial<VariablesSchema> = {}
 	values[`screen_${screen}_tally_${address}_label`] = display.label
-	values[`screen_${screen}_tally_${address}_text_tally`] = display.textTally
-	values[`screen_${screen}_tally_${address}_rh_tally`] = display.rhTally
-	values[`screen_${screen}_tally_${address}_lh_tally`] = display.lhTally
+	values[`screen_${screen}_tally_${address}_text_tally`] = formatTally(display.textTally, format)
+	values[`screen_${screen}_tally_${address}_rh_tally`] = formatTally(display.rhTally, format)
+	values[`screen_${screen}_tally_${address}_lh_tally`] = formatTally(display.lhTally, format)
 	values[`screen_${screen}_tally_${address}_brightness`] = display.brightness
 	return values
 }
@@ -115,7 +123,7 @@ export function setV5Values(self: ModuleInstance, locations: Iterable<V5Location
 	const values: Partial<VariablesSchema> = {}
 	for (const location of locations) {
 		const display = self.screens.get(location.screen)?.get(location.address)
-		if (display) Object.assign(values, v5DisplayValues(location, display))
+		if (display) Object.assign(values, v5DisplayValues(location, display, self.config.tallyFormat))
 	}
 	setValues(self, values)
 }
